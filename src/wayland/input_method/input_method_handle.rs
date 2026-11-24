@@ -131,9 +131,11 @@ impl InputMethodHandle {
     pub(crate) fn activate_input_method<D: SeatHandler + 'static>(&self, state: &mut D, surface: &WlSurface) {
         self.with_input_method(|im| {
             if let Some(instance) = im.instance.as_ref() {
-                instance.object.activate();
                 let data = instance.object.data::<InputMethodUserData<D>>().unwrap();
-                (data.activated)(state, surface);
+                if !(data.should_activate)(state, surface) {
+                    return;
+                }
+                instance.object.activate();
                 if let Some(popup) = im.popup_handle.surface.as_mut() {
                     let location = (data.popup_geometry_callback)(state, surface);
                     // Remove old popup.
@@ -181,7 +183,7 @@ pub struct InputMethodUserData<D: SeatHandler> {
     pub(crate) new_popup: fn(&mut D, PopupSurface),
     pub(crate) popup_repositioned: fn(&mut D, PopupSurface),
     pub(crate) dismiss_popup: fn(&mut D, PopupSurface),
-    pub(crate) activated: fn(&mut D, &WlSurface),
+    pub(crate) should_activate: fn(&mut D, &WlSurface) -> bool,
 }
 
 impl<D: SeatHandler> fmt::Debug for InputMethodUserData<D> {
