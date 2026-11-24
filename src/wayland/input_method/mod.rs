@@ -105,10 +105,13 @@ pub trait InputMethodHandler {
     /// Sets the parent location so the popup surface can be placed correctly
     fn parent_geometry(&self, parent: &WlSurface) -> Rectangle<i32, Logical>;
 
-    /// The input method was activated for a text input on `surface`: one was enabled, or enabled
-    /// again while already enabled, which clients send to ask for the input panel again (e.g. a tap
-    /// on the focused text field).
-    fn input_method_activated(&mut self, _surface: &WlSurface) {}
+    /// A text input on `surface` was enabled, or enabled again while already enabled, which clients
+    /// send to ask for the input panel again (e.g. a tap on the focused text field). Return `false`
+    /// to leave the input method inactive, its panel hidden, while the text input stays enabled; the
+    /// client's next enable asks again. Called with the input method's lock held.
+    fn should_activate_input_method(&mut self, _surface: &WlSurface) -> bool {
+        true
+    }
 }
 
 /// Extends [Seat] with input method functionality
@@ -223,7 +226,7 @@ where
                         popup_repositioned: D::popup_repositioned,
                         new_popup: D::new_popup,
                         dismiss_popup: D::dismiss_popup,
-                        activated: D::input_method_activated,
+                        should_activate: D::should_activate_input_method,
                     },
                 );
                 handle.add_instance(&instance);
