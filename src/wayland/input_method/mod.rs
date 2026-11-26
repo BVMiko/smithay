@@ -108,6 +108,14 @@ pub trait InputMethodHandler {
     fn should_activate_input_method(&mut self, _surface: &WlSurface) -> bool {
         true
     }
+
+    /// The input method was deactivated, or was already inactive: its text input was disabled or
+    /// destroyed, the keyboard focus moved, or the compositor called
+    /// [`InputMethodHandle::deactivate_input_method`]; or the input method was destroyed. Only while
+    /// an input method exists. On a keyboard focus change it comes twice: on the old focus's leave,
+    /// before the text input's `leave`, and on the new focus's enter. Called with the input method's
+    /// lock held, except when the input method was destroyed.
+    fn input_method_deactivated(&mut self) {}
 }
 
 /// Extends [Seat] with input method functionality
@@ -223,6 +231,7 @@ where
                         new_popup: D::new_popup,
                         dismiss_popup: D::dismiss_popup,
                         should_activate: D::should_activate_input_method,
+                        deactivated: D::input_method_deactivated,
                     },
                 );
                 handle.add_instance(&instance);
