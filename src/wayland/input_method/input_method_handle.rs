@@ -192,13 +192,14 @@ impl InputMethodHandle {
             if let Some(instance) = im.instance.as_mut() {
                 instance.object.deactivate();
                 instance.done();
+                let data = instance.object.data::<InputMethodUserData<D>>().unwrap();
                 if let Some(popup) = im.popup_handle.surface.as_mut() {
-                    let data = instance.object.data::<InputMethodUserData<D>>().unwrap();
                     if popup.get_parent().is_some() {
                         (data.dismiss_popup)(state, popup.clone());
                     }
                     popup.set_parent(None);
                 }
+                (data.deactivated)(state);
             }
         });
     }
@@ -214,6 +215,7 @@ pub struct InputMethodUserData<D: SeatHandler> {
     pub(crate) popup_repositioned: fn(&mut D, PopupSurface),
     pub(crate) dismiss_popup: fn(&mut D, PopupSurface),
     pub(crate) should_activate: fn(&mut D, &WlSurface) -> bool,
+    pub(crate) deactivated: fn(&mut D),
 }
 
 impl<D: SeatHandler> fmt::Debug for InputMethodUserData<D> {
@@ -387,11 +389,12 @@ where
         }
     }
 
-    fn destroyed(&self, _state: &mut D, _client: ClientId, input_method: &ZwpInputMethodV2) {
+    fn destroyed(&self, state: &mut D, _client: ClientId, input_method: &ZwpInputMethodV2) {
         // Only the active instance leaving frees the seat.
         if self.handle.is_active_instance(input_method) {
             self.handle.inner.lock().unwrap().instance = None;
             self.text_input_handle.leave();
+            (self.deactivated)(state);
         }
     }
 }
