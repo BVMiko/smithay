@@ -116,6 +116,19 @@ pub trait InputMethodHandler {
     /// before the text input's `leave`, and on the new focus's enter. Called with the input method's
     /// lock held, except when the input method was destroyed.
     fn input_method_deactivated(&mut self) {}
+
+    /// A text input of the client focused on `surface` asked for the input panel to be shown
+    /// (text-input-v3 `show_input_panel`, version 2), as on a tap in its focused text field. It is a
+    /// hint: an input method that [`Self::should_activate_input_method`] left inactive stays so
+    /// unless the compositor acts, e.g. by sending the text input `leave` and `enter`, so the client
+    /// enables it again. Only while an input method exists; called with no lock held.
+    fn show_input_panel(&mut self, _surface: &WlSurface) {}
+
+    /// A text input of the client focused on `surface` asked for the input panel to be hidden
+    /// (text-input-v3 `hide_input_panel`, version 2);
+    /// [`InputMethodHandle::deactivate_input_method`] hides it while the text input stays enabled.
+    /// Only while an input method exists; called with no lock held.
+    fn hide_input_panel(&mut self, _surface: &WlSurface) {}
 }
 
 /// Extends [Seat] with input method functionality
@@ -232,6 +245,8 @@ where
                         dismiss_popup: D::dismiss_popup,
                         should_activate: D::should_activate_input_method,
                         deactivated: D::input_method_deactivated,
+                        show_input_panel: D::show_input_panel,
+                        hide_input_panel: D::hide_input_panel,
                     },
                 );
                 handle.add_instance(&instance);

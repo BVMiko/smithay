@@ -176,6 +176,27 @@ impl InputMethodHandle {
         });
     }
 
+    /// A text input on `surface` sent `show_input_panel` (`show`) or `hide_input_panel`: pass it to
+    /// the [`InputMethodHandler`], with no lock held.
+    pub(crate) fn input_panel_requested<D: SeatHandler + 'static>(
+        &self,
+        state: &mut D,
+        surface: &WlSurface,
+        show: bool,
+    ) {
+        let callback = self.inner.lock().unwrap().instance.as_ref().map(|instance| {
+            let data = instance.object.data::<InputMethodUserData<D>>().unwrap();
+            if show {
+                data.show_input_panel
+            } else {
+                data.hide_input_panel
+            }
+        });
+        if let Some(callback) = callback {
+            callback(state, surface);
+        }
+    }
+
     /// Deactivate the active input method.
     ///
     /// The `done` is always send when deactivating IME. A compositor can call it to hide the input
@@ -210,6 +231,8 @@ pub struct InputMethodUserData<D: SeatHandler> {
     pub(crate) dismiss_popup: fn(&mut D, PopupSurface),
     pub(crate) should_activate: fn(&mut D, &WlSurface) -> bool,
     pub(crate) deactivated: fn(&mut D),
+    pub(crate) show_input_panel: fn(&mut D, &WlSurface),
+    pub(crate) hide_input_panel: fn(&mut D, &WlSurface),
 }
 
 impl<D: SeatHandler> fmt::Debug for InputMethodUserData<D> {
