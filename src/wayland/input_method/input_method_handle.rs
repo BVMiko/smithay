@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use tracing::warn;
+use tracing::{debug, warn};
 use wayland_protocols_misc::zwp_input_method_v2::server::{
     zwp_input_method_keyboard_grab_v2::ZwpInputMethodKeyboardGrabV2,
     zwp_input_method_v2::{self, ZwpInputMethodV2},
@@ -38,6 +38,18 @@ pub(crate) struct InputMethod {
 pub(crate) struct Instance {
     pub object: ZwpInputMethodV2,
     pub serial: u32,
+    /// The input method's state since its last `commit`, applied to the text input on the next.
+    pending: Pending,
+    /// `serial` after the last deactivation's `done`: a commit with an older serial was composed
+    /// for a text input that has since been deactivated (left, disabled or switched).
+    deactivated_at: u32,
+}
+
+#[derive(Debug, Default)]
+struct Pending {
+    commit_string: Option<String>,
+    preedit_string: Option<(String, i32, i32)>,
+    delete_surrounding_text: Option<(u32, u32)>,
 }
 
 impl Instance {
@@ -59,11 +71,14 @@ impl InputMethodHandle {
         let mut inner = self.inner.lock().unwrap();
         if let Some(instance) = inner.instance.as_mut() {
             instance.serial = 0;
+            instance.deactivated_at = 0;
             instance.object.unavailable();
         } else {
             inner.instance = Some(Instance {
                 object: instance.clone(),
                 serial: 0,
+                pending: Pending::default(),
+                deactivated_at: 0,
             });
         }
     }
@@ -81,6 +96,14 @@ impl InputMethodHandle {
         let mut inner = self.inner.lock().unwrap();
         if let Some(instance) = inner.instance.as_mut() {
             f(instance);
+        }
+    }
+
+    /// Update the pending state of `object`, if it is the active input method.
+    fn with_pending(&self, object: &ZwpInputMethodV2, f: impl FnOnce(&mut Pending)) {
+        let mut inner = self.inner.lock().unwrap();
+        if let Some(instance) = inner.instance.as_mut().filter(|i| i.object == *object) {
+            f(&mut instance.pending);
         }
     }
 
@@ -162,6 +185,7 @@ impl InputMethodHandle {
             if let Some(instance) = im.instance.as_mut() {
                 instance.object.deactivate();
                 instance.done();
+                instance.deactivated_at = instance.serial;
                 let data = instance.object.data::<InputMethodUserData<D>>().unwrap();
                 if let Some(popup) = im.popup_handle.surface.as_mut() {
                     if popup.get_parent().is_some() {
@@ -218,38 +242,57 @@ where
     ) {
         match request {
             zwp_input_method_v2::Request::CommitString { text } => {
-                self.text_input_handle.with_active_text_input(|ti, _surface| {
-                    ti.commit_string(Some(text.clone()));
-                });
+                self.handle.with_pending(seat, |p| p.commit_string = Some(text));
             }
             zwp_input_method_v2::Request::SetPreeditString {
                 text,
                 cursor_begin,
                 cursor_end,
             } => {
-                self.text_input_handle.with_active_text_input(|ti, _surface| {
-                    ti.preedit_string(Some(text.clone()), cursor_begin, cursor_end);
+                self.handle.with_pending(seat, |p| {
+                    p.preedit_string = Some((text, cursor_begin, cursor_end))
                 });
             }
             zwp_input_method_v2::Request::DeleteSurroundingText {
                 before_length,
                 after_length,
             } => {
-                self.text_input_handle.with_active_text_input(|ti, _surface| {
-                    ti.delete_surrounding_text(before_length, after_length);
+                self.handle.with_pending(seat, |p| {
+                    p.delete_surrounding_text = Some((before_length, after_length))
                 });
             }
             zwp_input_method_v2::Request::Commit { serial } => {
-                let current_serial = self
-                    .handle
-                    .inner
-                    .lock()
-                    .unwrap()
-                    .instance
-                    .as_ref()
-                    .map(|i| i.serial)
-                    .unwrap_or(0);
-
+                let (pending, current_serial, deactivated_at) = {
+                    let mut inner = self.handle.inner.lock().unwrap();
+                    let Some(instance) = inner.instance.as_mut().filter(|i| i.object == *seat) else {
+                        return;
+                    };
+                    (
+                        std::mem::take(&mut instance.pending),
+                        instance.serial,
+                        instance.deactivated_at,
+                    )
+                };
+                // Text composed before the input method saw a deactivation belongs to the text
+                // input it was deactivated for; the client would apply it to whichever is active now.
+                if serial < deactivated_at {
+                    debug!(
+                        serial,
+                        deactivated_at, "dropping input-method commit from before a deactivation"
+                    );
+                    return;
+                }
+                self.text_input_handle.with_active_text_input(|ti, _surface| {
+                    if let Some((text, begin, end)) = &pending.preedit_string {
+                        ti.preedit_string(Some(text.clone()), *begin, *end);
+                    }
+                    if let Some(text) = &pending.commit_string {
+                        ti.commit_string(Some(text.clone()));
+                    }
+                    if let Some((before, after)) = pending.delete_surrounding_text {
+                        ti.delete_surrounding_text(before, after);
+                    }
+                });
                 self.text_input_handle.done(serial != current_serial);
             }
             zwp_input_method_v2::Request::GetInputPopupSurface { id, surface } => {
