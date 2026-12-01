@@ -234,6 +234,25 @@ where
             self.handle.increment_serial(resource);
         }
 
+        // No action reaches an input method (input-method-v2 has none), so the actions are only checked.
+        if let zwp_text_input_v3::Request::SetAvailableActions { available_actions } = &request {
+            let actions: Vec<u32> = available_actions
+                .chunks_exact(4)
+                .map(|c| u32::from_ne_bytes(c.try_into().unwrap()))
+                .collect();
+            let invalid = actions
+                .iter()
+                .enumerate()
+                .any(|(i, a)| *a == u32::from(zwp_text_input_v3::Action::None) || actions[..i].contains(a));
+            if invalid {
+                resource.post_error(
+                    zwp_text_input_v3::Error::InvalidAction,
+                    "available actions contain none or a duplicate",
+                );
+            }
+            return;
+        }
+
         // Discard requests without any active input method instance, unless the compositor
         // itself is acting as the input method for this seat (the text-injection escape hatch).
         // In that case we still process enable/commit so the focused client becomes the active
@@ -250,6 +269,15 @@ where
                 return;
             }
         };
+
+        if let zwp_text_input_v3::Request::ShowInputPanel | zwp_text_input_v3::Request::HideInputPanel =
+            request
+        {
+            let show = matches!(request, zwp_text_input_v3::Request::ShowInputPanel);
+            self.input_method_handle
+                .input_panel_requested(state, &focus, show);
+            return;
+        }
 
         let mut guard = self.handle.inner.lock().unwrap();
         let pending_state = match guard.instances.iter_mut().find_map(|instance| {
