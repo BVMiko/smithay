@@ -173,6 +173,9 @@ while using input handle methods that don't affect the grab.) As a result there 
 Call `KeyboardInnerHandle::input_repeat` to forward the repeat to the focused client, or leave it
 empty to swallow it (which grabs that swallow key presses in `input` should likely do).
 
+`WinitGraphicsBackend::buffer_age` now takes `&mut self` and requires the renderer to implement
+`Borrow<GlesRenderer>` (as `GlesRenderer` and `GlowRenderer` do).
+
 ### Additions
 
 - `TouchHandle::last_down` gives the serial of the last `wl_touch.down` sent to
@@ -376,6 +379,11 @@ the request was accepted and the extra frame was silently added to the session.
 
 `DrmCompositor` no longer panics with "Lost track of cursor device" when mapping the cursor buffer
 fails (e.g. with `ENOMEM`). The cursor plane is skipped for that frame instead.
+
+`WinitGraphicsBackend::buffer_age` now makes the window surface current before querying it.
+Since the renderer binds the surface lazily, any renderer call between frames (e.g. importing a
+dmabuf) left the context current without the surface, and the query failed with `EGL_BAD_SURFACE`,
+so compositors following the documented "query age, then bind" order lost damage tracking.
 
 ## 0.7.0
 

@@ -18,6 +18,7 @@
 //! The other types in this module are the instances of the associated types of these
 //! two traits for the winit backend.
 
+use std::borrow::Borrow;
 use std::io::Error as IoError;
 use std::mem;
 use std::os::unix::io::{AsFd, BorrowedFd};
@@ -320,6 +321,13 @@ where
     #[instrument(level = "trace", parent = &self.span, skip(self))]
     #[profiling::function]
     pub fn bind(&mut self) -> Result<(&mut R, R::Framebuffer<'_>), crate::backend::SwapBuffersError> {
+        self.resize_if_needed();
+        let fb = self.renderer.bind(&mut self.egl_surface)?;
+
+        Ok((&mut self.renderer, fb))
+    }
+
+    fn resize_if_needed(&mut self) {
         // NOTE: we must resize before making the current context current, otherwise the back
         // buffer will be latched. Some nvidia drivers may not like it, but a lot of wayland
         // software does the order that way due to mesa latching back buffer on each
@@ -329,10 +337,6 @@ where
             self.egl_surface.resize(window_size.w, window_size.h, 0, 0);
         }
         self.bind_size = Some(window_size);
-
-        let fb = self.renderer.bind(&mut self.egl_surface)?;
-
-        Ok((&mut self.renderer, fb))
     }
 
     /// Retrieve the underlying `EGLSurface` for advanced operations
@@ -345,19 +349,36 @@ where
 
     /// Retrieve the buffer age of the current backbuffer of the window.
     ///
-    /// This will only return a meaningful value, if this `WinitGraphicsBackend`
-    /// is currently bound (by previously calling [`WinitGraphicsBackend::bind`]).
+    /// This resizes the window surface if necessary and makes it current on the
+    /// renderer's context, so it can be called before [`WinitGraphicsBackend::bind`]
+    /// and the value used for rendering the next frame.
     ///
-    /// Otherwise and on error this function returns `None`.
+    /// On error this function returns `None`.
     /// If you are using this value actively e.g. for damage-tracking you should
     /// likely interpret an error just as if "0" was returned.
     #[instrument(level = "trace", parent = &self.span, skip(self))]
-    pub fn buffer_age(&self) -> Option<usize> {
-        if self.damage_tracking {
-            self.egl_surface.buffer_age().map(|x| x as usize)
-        } else {
-            Some(0)
+    pub fn buffer_age(&mut self) -> Option<usize>
+    where
+        R: Borrow<GlesRenderer>,
+    {
+        if !self.damage_tracking {
+            return Some(0);
         }
+
+        // The renderer only makes the surface current once a frame is started on it, and
+        // any other renderer operation in between (e.g. importing a buffer) may leave the
+        // context current without it. Querying the age of a surface that is not current
+        // fails with `EGL_BAD_SURFACE`.
+        self.resize_if_needed();
+        let context = self.renderer.borrow().egl_context();
+        if !(context.is_current() && self.egl_surface.is_current()) {
+            if let Err(err) = unsafe { context.make_current_with_surface(&self.egl_surface) } {
+                warn!(?err, "Failed to make the window surface current");
+                return None;
+            }
+        }
+
+        self.egl_surface.buffer_age().map(|x| x as usize)
     }
 
     /// Submits the back buffer to the window by swapping, requires the window to be previously
