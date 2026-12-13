@@ -57,6 +57,7 @@ use wayland_server::{
 };
 
 use crate::{
+    output::Output,
     utils::user_data::UserDataMap,
     wayland::{Dispatch2, GlobalData, GlobalDispatch2},
 };
@@ -148,7 +149,7 @@ impl ForeignToplevelState {
 struct ForeignToplevelHandleInner {
     title: String,
     app_id: String,
-    outputs: Vec<WlOutput>,
+    outputs: Vec<Output>,
     states: Vec<ForeignToplevelState>,
     parent: Option<ForeignToplevelWeakHandle>,
     instances: Vec<Weak<ZwlrForeignToplevelHandleV1>>,
@@ -201,7 +202,7 @@ impl ForeignToplevelHandle {
     fn new(
         title: String,
         app_id: String,
-        outputs: Vec<WlOutput>,
+        outputs: Vec<Output>,
         states: Vec<ForeignToplevelState>,
         parent: Option<ForeignToplevelHandle>,
         instances: Vec<Weak<ZwlrForeignToplevelHandleV1>>,
@@ -296,7 +297,7 @@ impl ForeignToplevelHandle {
     /// The toplevel became visible on an output.
     ///
     /// [`Self::send_done`] has to be called to finalize the update.
-    pub fn send_output_enter(&self, output: &WlOutput) {
+    pub fn send_output_enter(&self, output: &Output) {
         let mut inner = self.inner.0.lock().unwrap();
         if inner.closed || inner.outputs.iter().any(|o| o == output) {
             return;
@@ -306,7 +307,9 @@ impl ForeignToplevelHandle {
 
         for toplevel in inner.instances.iter() {
             if let Ok(toplevel) = toplevel.upgrade() {
-                toplevel.output_enter(output);
+                for wl_output in client_outputs(output, &toplevel) {
+                    toplevel.output_enter(&wl_output);
+                }
             }
         }
     }
@@ -314,7 +317,7 @@ impl ForeignToplevelHandle {
     /// The toplevel stopped being visible on an output.
     ///
     /// [`Self::send_done`] has to be called to finalize the update.
-    pub fn send_output_leave(&self, output: &WlOutput) {
+    pub fn send_output_leave(&self, output: &Output) {
         let mut inner = self.inner.0.lock().unwrap();
         if inner.closed {
             return;
@@ -327,7 +330,9 @@ impl ForeignToplevelHandle {
 
         for toplevel in inner.instances.iter() {
             if let Ok(toplevel) = toplevel.upgrade() {
-                toplevel.output_leave(output);
+                for wl_output in client_outputs(output, &toplevel) {
+                    toplevel.output_leave(&wl_output);
+                }
             }
         }
     }
@@ -405,7 +410,7 @@ impl ForeignToplevelHandle {
     }
 
     /// Outputs the toplevel is visible on.
-    pub fn outputs(&self) -> Vec<WlOutput> {
+    pub fn outputs(&self) -> Vec<Output> {
         self.inner.0.lock().unwrap().outputs.clone()
     }
 
@@ -445,7 +450,9 @@ impl ForeignToplevelHandle {
         toplevel.app_id(self.app_id());
 
         for output in self.outputs() {
-            toplevel.output_enter(&output);
+            for wl_output in client_outputs(&output, &toplevel) {
+                toplevel.output_enter(&wl_output);
+            }
         }
 
         toplevel.state(serialize_states(&self.states(), toplevel.version()));
@@ -544,7 +551,7 @@ impl ForeignToplevelManagerState {
         title: impl Into<String>,
         app_id: impl Into<String>,
         states: Vec<ForeignToplevelState>,
-        outputs: Vec<WlOutput>,
+        outputs: Vec<Output>,
         parent: Option<ForeignToplevelHandle>,
     ) -> ForeignToplevelHandle
     where
@@ -777,4 +784,12 @@ fn serialize_states(states: &[ForeignToplevelState], version: u32) -> Vec<u8> {
         .filter(|state| state.since() <= version)
         .flat_map(|state| u32::from(state.as_protocol_state()).to_ne_bytes())
         .collect()
+}
+
+/// The `wl_output`s of `output` bound by the client of `toplevel`: a handle may only refer to its own client's objects.
+fn client_outputs(output: &Output, toplevel: &ZwlrForeignToplevelHandleV1) -> Vec<WlOutput> {
+    toplevel
+        .client()
+        .map(|client| output.client_outputs(&client).collect())
+        .unwrap_or_default()
 }
