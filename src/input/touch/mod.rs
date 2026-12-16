@@ -804,6 +804,7 @@ mod tests {
             _: InputTime,
         ) {
         }
+        fn key_repeat(&self, _: &Seat<State>, _: &mut State, _: KeysymHandle<'_>, _: Serial, _: InputTime) {}
         fn modifiers(&self, _: &Seat<State>, _: &mut State, _: ModifiersState, _: Serial) {}
     }
 
